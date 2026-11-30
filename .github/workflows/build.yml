@@ -1,0 +1,43 @@
+name: Build My2FA APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - develop
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 1. 拉取源码
+        uses: actions/checkout@v4
+
+      - name: 2. 配置 Java 21 环境
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: 3. 配置 Gradle 缓存
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: 4. 编译未签名 Release APK
+        run: |
+          chmod +x gradlew
+          TASKS=$(./gradlew :app:tasks --group=build --console=plain)
+          if echo "$TASKS" | grep -q "assembleLocalRelease"; then
+            echo "检测到 assembleLocalRelease，开始编译..."
+            ./gradlew :app:assembleLocalRelease --stacktrace
+          else
+            echo "开始编译 assembleRelease..."
+            ./gradlew :app:assembleRelease --stacktrace
+          fi
+
+      - name: 5. 打包上传 APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: My2FA-Unsigned-APK
+          path: app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
