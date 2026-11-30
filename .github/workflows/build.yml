@@ -20,12 +20,11 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: 3. 自动生成临时签名与占位配置
+      - name: 3. 生成临时签名、占位配置与签名注入脚本
         run: |
-          echo "=== 检查源码中的配置项 ==="
-          grep -rn "config.properties\|getProperty\|storeFile\|\.jks" buildlogic/ build-logic/ app/build.gradle.kts 2>/dev/null || true
-
           mkdir -p config
+          rm -f config/debug_signing.jks config/release_signing.jks
+
           keytool -genkeypair -v \
             -keystore config/debug_signing.jks \
             -storepass 123456 \
@@ -98,13 +97,47 @@ jobs:
           EOF
           fi
 
+          cat << 'EOF' > fix-signing.gradle
+          gradle.beforeProject { proj ->
+              proj.pluginManager.withPlugin("com.android.application") {
+                  def androidComponents = proj.extensions.findByName("androidComponents")
+                  if (androidComponents != null) {
+                      androidComponents.finalizeDsl(new org.gradle.api.Action() {
+                          @Override
+                          void execute(Object ext) {
+                              def ksFile = proj.rootProject.file("config/release_signing.jks")
+                              println ">>> [My2FA] Using release keystore: ${ksFile.absolutePath} (exists=${ksFile.exists()})"
+                              def rel = ext.signingConfigs.findByName("release")
+                              if (rel == null) {
+                                  rel = ext.signingConfigs.create("release")
+                              }
+                              rel.storeFile = ksFile
+                              rel.storePassword = "123456"
+                              rel.keyAlias = "my2fa"
+                              rel.keyPassword = "123456"
+                              def releaseBuildType = ext.buildTypes.findByName("release")
+                              if (releaseBuildType != null) {
+                                  releaseBuildType.signingConfig = rel
+                              }
+                          }
+                      })
+                  }
+                  proj.tasks.configureEach { task ->
+                      if (task.name.toLowerCase().contains("uploadcrashlytics")) {
+                          task.enabled = false
+                      }
+                  }
+              }
+          }
+          EOF
+
       - name: 4. 配置 Gradle 缓存
         uses: gradle/actions/setup-gradle@v4
 
       - name: 5. 编译 Release APK
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleRelease --stacktrace
+          ./gradlew :app:assembleRelease --init-script "$PWD/fix-signing.gradle" --stacktrace
 
       - name: 6. 打包上传 APK
         uses: actions/upload-artifact@v4
