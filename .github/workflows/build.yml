@@ -20,24 +20,95 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: 3. 配置 Gradle 缓存
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: 4. 编译未签名 Release APK
+      - name: 3. 自动生成临时签名与占位配置
         run: |
-          chmod +x gradlew
-          TASKS=$(./gradlew :app:tasks --group=build --console=plain)
-          if echo "$TASKS" | grep -q "assembleLocalRelease"; then
-            echo "检测到 assembleLocalRelease，开始编译..."
-            ./gradlew :app:assembleLocalRelease --stacktrace
-          else
-            echo "开始编译 assembleRelease..."
-            ./gradlew :app:assembleRelease --stacktrace
+          echo "=== 检查源码中的配置项 ==="
+          grep -rn "config.properties\|getProperty\|storeFile\|\.jks" buildlogic/ build-logic/ app/build.gradle.kts 2>/dev/null || true
+
+          mkdir -p config
+          keytool -genkeypair -v \
+            -keystore config/debug_signing.jks \
+            -storepass 123456 \
+            -alias my2fa \
+            -keypass 123456 \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=My2FA, OU=Personal, O=My2FA, L=HK, S=HK, C=CN"
+
+          cp config/debug_signing.jks config/release_signing.jks
+
+          cat << 'EOF' > config/config.properties
+          debug.storePassword=123456
+          debug.keyAlias=my2fa
+          debug.keyPassword=123456
+          debug.storeFile=debug_signing.jks
+          release.storePassword=123456
+          release.keyAlias=my2fa
+          release.keyPassword=123456
+          release.storeFile=release_signing.jks
+          EOF
+
+          if [ ! -f app/google-services.json ]; then
+            cat << 'EOF' > app/google-services.json
+          {
+            "project_info": {
+              "project_number": "123456789000",
+              "project_id": "my2fa-dummy",
+              "storage_bucket": "my2fa-dummy.appspot.com"
+            },
+            "client": [
+              {
+                "client_info": {
+                  "mobilesdk_app_id": "1:123456789000:android:0000000000000000000001",
+                  "android_client_info": { "package_name": "com.twofasapp" }
+                },
+                "oauth_client": [],
+                "api_key": [{ "current_key": "AIzaSyDummyKeyForLocalBuildOnly000000001" }],
+                "services": { "appinvite_service": { "other_platform_oauth_client": [] } }
+              },
+              {
+                "client_info": {
+                  "mobilesdk_app_id": "1:123456789000:android:0000000000000000000002",
+                  "android_client_info": { "package_name": "com.twofasapp.debug" }
+                },
+                "oauth_client": [],
+                "api_key": [{ "current_key": "AIzaSyDummyKeyForLocalBuildOnly000000002" }],
+                "services": { "appinvite_service": { "other_platform_oauth_client": [] } }
+              },
+              {
+                "client_info": {
+                  "mobilesdk_app_id": "1:123456789000:android:0000000000000000000003",
+                  "android_client_info": { "package_name": "com.twofasapp.local" }
+                },
+                "oauth_client": [],
+                "api_key": [{ "current_key": "AIzaSyDummyKeyForLocalBuildOnly000000003" }],
+                "services": { "appinvite_service": { "other_platform_oauth_client": [] } }
+              },
+              {
+                "client_info": {
+                  "mobilesdk_app_id": "1:123456789000:android:0000000000000000000004",
+                  "android_client_info": { "package_name": "com.my2fa" }
+                },
+                "oauth_client": [],
+                "api_key": [{ "current_key": "AIzaSyDummyKeyForLocalBuildOnly000000004" }],
+                "services": { "appinvite_service": { "other_platform_oauth_client": [] } }
+              }
+            ],
+            "configuration_version": "1"
+          }
+          EOF
           fi
 
-      - name: 5. 打包上传 APK
+      - name: 4. 配置 Gradle 缓存
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: 5. 编译 Release APK
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --stacktrace
+
+      - name: 6. 打包上传 APK
         uses: actions/upload-artifact@v4
         with:
-          name: My2FA-Unsigned-APK
+          name: My2FA-APK
           path: app/build/outputs/apk/**/*.apk
           if-no-files-found: error
